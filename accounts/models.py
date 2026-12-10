@@ -1,9 +1,48 @@
+import os
+
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models.signals import post_save
 from django.dispatch import receiver
+from PIL import Image, UnidentifiedImageError
+
+
+MAX_PROFILE_PICTURE_SIZE = 2 * 1024 * 1024
+PROFILE_PICTURE_FORMATS = {
+    '.jpg': 'JPEG',
+    '.jpeg': 'JPEG',
+    '.png': 'PNG',
+    '.webp': 'WEBP',
+}
+
+
+def validate_profile_picture(image_file):
+    if not image_file:
+        return
+    if image_file.size > MAX_PROFILE_PICTURE_SIZE:
+        raise ValidationError('Profile pictures must be no larger than 2 MB.')
+
+    expected_format = PROFILE_PICTURE_FORMATS.get(
+        os.path.splitext(image_file.name)[1].lower()
+    )
+    if expected_format is None:
+        raise ValidationError('Use a JPG, JPEG, PNG, or WebP profile picture.')
+
+    image = image_file.file if hasattr(image_file, 'file') else image_file
+    try:
+        with Image.open(image) as opened_image:
+            if opened_image.format != expected_format:
+                raise ValidationError(
+                    'The profile picture contents do not match its file extension.'
+                )
+            opened_image.verify()
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
+        raise ValidationError('Upload a valid JPG, JPEG, PNG, or WebP image.') from exc
+    finally:
+        if hasattr(image, 'seek'):
+            image.seek(0)
 
 
 class UserProfile(models.Model):
@@ -19,7 +58,11 @@ class UserProfile(models.Model):
     )
     display_name = models.CharField(max_length=100, blank=True)
     bio = models.TextField(blank=True)
-    profile_picture = models.ImageField(upload_to='profile_pictures/', blank=True)
+    profile_picture = models.ImageField(
+        upload_to='profile_pictures/',
+        blank=True,
+        validators=(validate_profile_picture,),
+    )
     role = models.CharField(
         max_length=13,
         choices=Role.choices,

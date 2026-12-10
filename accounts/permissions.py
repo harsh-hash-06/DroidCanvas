@@ -1,3 +1,4 @@
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -79,6 +80,14 @@ def approve_role_request(role_request, administrator, decision_comment=''):
         role_request = type(role_request).objects.select_for_update().get(pk=role_request.pk)
         if role_request.status != role_request.Status.PENDING:
             raise ValidationError({'status': 'Only pending role requests can be approved.'})
+
+        requester = get_user_model().objects.select_for_update().get(pk=role_request.user_id)
+        profile = UserProfile.objects.select_for_update().get(user_id=requester.pk)
+        if not requester.is_active or not profile.is_active:
+            raise ValidationError({'user': 'Only active users can be approved as reviewers.'})
+        if profile.role != UserProfile.Role.CREATOR:
+            raise ValidationError({'user': 'Only creators can be approved as reviewers.'})
+
         role_request.status = role_request.Status.APPROVED
         role_request.decided_by = administrator
         role_request.decided_at = timezone.now()
@@ -86,7 +95,6 @@ def approve_role_request(role_request, administrator, decision_comment=''):
         role_request.full_clean()
         role_request.save(update_fields=('status', 'decided_by', 'decided_at', 'decision_comment'))
 
-        profile = get_profile(role_request.user)
         profile.role = UserProfile.Role.REVIEWER
         profile.save(update_fields=('role',))
     return role_request
