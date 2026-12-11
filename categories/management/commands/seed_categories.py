@@ -37,7 +37,6 @@ INITIAL_CATEGORIES = (
         'slug': 'camera-presets',
         'description': 'Presets and filters for camera applications.',
         'fields': (
-            ('Preset file', 'preset_file', 'file', True, [], ['zip', 'dng', 'xml']),
             ('Compatible camera app', 'compatible_camera_app', 'text', False, [], []),
         ),
     },
@@ -85,6 +84,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         created_categories = 0
         created_fields = 0
+        deactivated_camera_preset_fields = 0
         obsolete_categories = Category.objects.filter(slug__in=OBSOLETE_CATEGORY_SLUGS)
         deactivated_fields = CategoryField.objects.filter(
             category__in=obsolete_categories,
@@ -123,10 +123,17 @@ class Command(BaseCommand):
                 if field_created:
                     created_fields += 1
 
+        deactivated_camera_preset_fields = CategoryField.objects.filter(
+            category__slug='camera-presets',
+            key='preset_file',
+            is_active=True,
+        ).update(is_active=False)
+
         self.stdout.write(
             self.style.SUCCESS(
                 f'Seeded categories: {created_categories} created, '
                 f'{created_fields} fields created, '
+                f'{deactivated_camera_preset_fields} Camera Preset upload fields deactivated, '
                 f'{deactivated_categories} obsolete categories deactivated, '
                 f'{deactivated_fields} obsolete fields deactivated.'
             )

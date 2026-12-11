@@ -107,3 +107,27 @@ class CategoryFoundationTests(TestCase):
             'Notification Sounds',
         }
         self.assertEqual(set(Category.objects.values_list('name', flat=True)), expected_names)
+
+    def test_seed_deactivates_camera_preset_upload_field_without_deleting_it(self):
+        category = Category.objects.create(
+            name='Camera Presets',
+            slug='camera-presets',
+        )
+        preset_file = CategoryField.objects.create(
+            category=category,
+            label='Preset file',
+            key='preset_file',
+            field_type=CategoryField.FieldType.FILE,
+            allowed_extensions=['zip', 'dng', 'xml'],
+            is_required=True,
+        )
+
+        call_command('seed_categories', stdout=StringIO())
+
+        preset_file.refresh_from_db()
+        self.assertFalse(preset_file.is_active)
+        self.assertTrue(CategoryField.objects.filter(pk=preset_file.pk).exists())
+        self.assertEqual(
+            set(category.fields.values_list('key', flat=True)),
+            {'preset_file', 'compatible_camera_app'},
+        )
