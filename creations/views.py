@@ -1,6 +1,9 @@
+import logging
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import DatabaseError, transaction
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import content_disposition_header
@@ -24,6 +27,9 @@ from .services import (
     update_creation,
     validate_creation_for_submission,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 @login_required
@@ -69,29 +75,28 @@ def submit_creation(request, category_slug):
         category=category,
     )
     if request.method == 'POST' and form.is_valid():
-        creation = None
         try:
-            creation = create_creation(
+            creation, scan_failures = _save_creation_with_assets(
                 creator=request.user,
                 category=category,
-                title=form.cleaned_data['title'],
-                description=form.cleaned_data['description'],
-                field_values=form.cleaned_data['field_values'],
+                form=form,
             )
-            _store_creation_assets(creation, request.user, form)
-            validate_creation_for_submission(creation)
         except ValidationError as exc:
-            if creation is not None:
-                messages.error(
-                    request,
-                    f'The creation was saved but could not be submitted: {exc}',
-                )
-                return redirect('creations:edit', creation_id=creation.pk)
             _add_validation_error(form, exc)
-        except (AssetQuarantinedError, AssetRejectedError) as exc:
-            messages.error(request, str(exc))
-            return redirect('creations:edit', creation_id=creation.pk)
+        except (DatabaseError, OSError):
+            logger.exception('Could not save a creation submission.')
+            form.add_error(None, 'The submission could not be saved. Please try again.')
+            return render(
+                request,
+                'creations/creation_form.html',
+                {'form': form, 'category': category},
+                status=503,
+            )
         else:
+            for failure in scan_failures:
+                messages.error(request, str(failure))
+            if scan_failures:
+                return redirect('creations:edit', creation_id=creation.pk)
             messages.success(request, 'Your creation was submitted for review.')
             return redirect('creations:dashboard')
     return render(
@@ -120,23 +125,32 @@ def edit_creation(request, creation_id):
     )
     if request.method == 'POST' and form.is_valid():
         try:
-            creation = update_creation(
-                creation=creation,
-                editor=request.user,
-                title=form.cleaned_data['title'],
-                description=form.cleaned_data['description'],
-                field_values=form.cleaned_data['field_values'],
+            creation, scan_failures = _save_creation_with_assets(
+                creator=request.user,
+                form=form,
+                existing_creation=creation,
             )
-            _store_creation_assets(creation, request.user, form)
-            validate_creation_for_submission(creation)
         except ValidationError as exc:
             _add_validation_error(form, exc)
-        except (AssetQuarantinedError, AssetRejectedError) as exc:
-            form.add_error(
-                'application_apks' if 'application_apks' in form.fields else None,
-                str(exc),
+        except (DatabaseError, OSError):
+            logger.exception('Could not save creation changes.')
+            form.add_error(None, 'Your changes could not be saved. Please try again.')
+            return render(
+                request,
+                'creations/creation_form.html',
+                {
+                    'form': form,
+                    'category': creation.category,
+                    'creation': creation,
+                    'assets': creation.assets.all(),
+                },
+                status=503,
             )
         else:
+            for failure in scan_failures:
+                messages.error(request, str(failure))
+            if scan_failures:
+                return redirect('creations:edit', creation_id=creation.pk)
             messages.success(request, 'Your changes were saved and sent for review.')
             return redirect('creations:dashboard')
     return render(
@@ -151,15 +165,72 @@ def edit_creation(request, creation_id):
     )
 
 
-def _store_creation_assets(creation, uploader, form):
+def _save_creation_with_assets(
+    *,
+    creator,
+    form,
+    category=None,
+    existing_creation=None,
+):
+    stored_files = []
+    scan_failures = []
+    transaction_succeeded = False
+    try:
+        with transaction.atomic():
+            if existing_creation is None:
+                creation = create_creation(
+                    creator=creator,
+                    category=category,
+                    title=form.cleaned_data['title'],
+                    description=form.cleaned_data['description'],
+                    field_values=form.cleaned_data['field_values'],
+                )
+            else:
+                creation = update_creation(
+                    creation=existing_creation,
+                    editor=creator,
+                    title=form.cleaned_data['title'],
+                    description=form.cleaned_data['description'],
+                    field_values=form.cleaned_data['field_values'],
+                )
+            _store_creation_assets(
+                creation,
+                creator,
+                form,
+                stored_files,
+                scan_failures,
+            )
+            validate_creation_for_submission(creation)
+        transaction_succeeded = True
+    finally:
+        if not transaction_succeeded:
+            _cleanup_new_asset_files(stored_files)
+    return creation, scan_failures
+
+
+def _store_creation_assets(creation, uploader, form, stored_files, scan_failures):
     for upload, asset_type, category_field in form.uploaded_assets():
-        add_creation_asset(
-            creation=creation,
-            uploader=uploader,
-            upload=upload,
-            asset_type=asset_type,
-            category_field=category_field,
-        )
+        try:
+            asset = add_creation_asset(
+                creation=creation,
+                uploader=uploader,
+                upload=upload,
+                asset_type=asset_type,
+                category_field=category_field,
+            )
+        except (AssetQuarantinedError, AssetRejectedError) as exc:
+            asset = exc.asset
+            scan_failures.append(exc)
+        if asset.file.name:
+            stored_files.append((asset.file.storage, asset.file.name))
+
+
+def _cleanup_new_asset_files(stored_files):
+    for storage, name in stored_files:
+        try:
+            storage.delete(name)
+        except OSError:
+            logger.exception('Could not clean up an asset from a rolled-back submission.')
 
 
 def _require_creator(user):

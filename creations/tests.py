@@ -11,7 +11,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.test import Client, TestCase, override_settings
-from django.urls import reverse
+from django.urls import get_resolver, resolve, reverse
 from PIL import Image
 
 from accounts.models import UserProfile
@@ -65,11 +65,13 @@ class CreationTestCase(TestCase):
         self.storage_directory = tempfile.TemporaryDirectory()
         self.old_storage_location = private_asset_storage._location
         private_asset_storage._location = self.storage_directory.name
+        private_asset_storage.__dict__.pop('base_location', None)
         private_asset_storage.__dict__.pop('location', None)
         self.addCleanup(self._restore_storage)
 
     def _restore_storage(self):
         private_asset_storage._location = self.old_storage_location
+        private_asset_storage.__dict__.pop('base_location', None)
         private_asset_storage.__dict__.pop('location', None)
         self.storage_directory.cleanup()
 
@@ -383,7 +385,9 @@ class CreationTestCase(TestCase):
         self.assertEqual(client.get(download_url).status_code, 404)
 
         client.force_login(self.creator)
-        self.assertEqual(client.get(download_url).status_code, 200)
+        owner_response = client.get(download_url)
+        self.assertEqual(owner_response.status_code, 200)
+        owner_response.close()
         client.logout()
         client.force_login(self.administrator)
         self.assertEqual(client.get(download_url).status_code, 404)
@@ -399,6 +403,7 @@ class CreationTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Cache-Control'], 'no-store')
         self.assertIn('inline', response['Content-Disposition'])
+        response.close()
 
         update_creation(creation, self.creator, title='Edited creation')
         creation.refresh_from_db()
@@ -418,7 +423,9 @@ class CreationTestCase(TestCase):
         client = Client()
 
         client.force_login(self.reviewer)
-        self.assertEqual(client.get(download_url).status_code, 200)
+        reviewer_response = client.get(download_url)
+        self.assertEqual(reviewer_response.status_code, 200)
+        reviewer_response.close()
         moderate_creation(
             creation,
             self.reviewer,
@@ -429,7 +436,9 @@ class CreationTestCase(TestCase):
         self.assertEqual(client.get(download_url).status_code, 404)
 
         client.force_login(self.creator)
-        self.assertEqual(client.get(download_url).status_code, 200)
+        owner_response = client.get(download_url)
+        self.assertEqual(owner_response.status_code, 200)
+        owner_response.close()
 
     def test_only_reviewers_moderate_and_each_decision_is_retained(self):
         creation = self.create_creation()
@@ -552,6 +561,7 @@ class CreatorSubmissionViewTests(TestCase):
         self.storage_directory = tempfile.TemporaryDirectory()
         self.old_storage_location = private_asset_storage._location
         private_asset_storage._location = self.storage_directory.name
+        private_asset_storage.__dict__.pop('base_location', None)
         private_asset_storage.__dict__.pop('location', None)
         self.addCleanup(self._restore_storage)
 
@@ -579,8 +589,15 @@ class CreatorSubmissionViewTests(TestCase):
 
     def _restore_storage(self):
         private_asset_storage._location = self.old_storage_location
+        private_asset_storage.__dict__.pop('base_location', None)
         private_asset_storage.__dict__.pop('location', None)
         self.storage_directory.cleanup()
+
+    def _stored_file_count(self):
+        return sum(
+            len(files)
+            for _, _, files in os.walk(self.storage_directory.name)
+        )
 
     def test_dynamic_form_supports_existing_non_file_field_types(self):
         field_types = (
@@ -648,6 +665,7 @@ class CreatorSubmissionViewTests(TestCase):
                 'notes': 'Additional notes',
                 'count': '7',
                 'scale': '12.50',
+                'enabled': 'False',
                 'style': 'Flat',
                 'targets': ['A', 'B'],
                 'website': 'https://example.com',
@@ -690,6 +708,63 @@ class CreatorSubmissionViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(Creation.objects.exists())
         self.assertContains(response, 'This field is required.')
+
+    def test_required_boolean_requires_explicit_value_and_accepts_false(self):
+        CategoryField.objects.create(
+            category=self.category,
+            label='Enabled',
+            key='enabled',
+            field_type=CategoryField.FieldType.BOOLEAN,
+            is_required=True,
+        )
+        self.client.force_login(self.creator)
+        url = reverse(
+            'creations:create',
+            kwargs={'category_slug': self.category.slug},
+        )
+
+        missing_response = self.client.post(url, {'title': 'Missing boolean'})
+        self.assertEqual(missing_response.status_code, 200)
+        self.assertFalse(Creation.objects.exists())
+        self.assertContains(missing_response, 'This field is required.')
+
+        response = self.client.post(
+            url,
+            {'title': 'Explicit false', 'enabled': 'False'},
+        )
+
+        self.assertRedirects(response, reverse('creations:dashboard'))
+        value = Creation.objects.get(title='Explicit false').field_values.get()
+        self.assertIs(value.value, False)
+
+    def test_optional_boolean_can_be_omitted_or_explicitly_false(self):
+        CategoryField.objects.create(
+            category=self.category,
+            label='Optional flag',
+            key='optional_flag',
+            field_type=CategoryField.FieldType.BOOLEAN,
+            is_required=False,
+        )
+        self.client.force_login(self.creator)
+        url = reverse(
+            'creations:create',
+            kwargs={'category_slug': self.category.slug},
+        )
+
+        omitted_response = self.client.post(url, {'title': 'Omitted'})
+        self.assertRedirects(omitted_response, reverse('creations:dashboard'))
+        omitted_creation = Creation.objects.get(title='Omitted')
+        self.assertFalse(omitted_creation.field_values.exists())
+
+        false_response = self.client.post(
+            url,
+            {'title': 'False answer', 'optional_flag': 'False'},
+        )
+        self.assertRedirects(false_response, reverse('creations:dashboard'))
+        false_value = Creation.objects.get(
+            title='False answer',
+        ).field_values.get()
+        self.assertIs(false_value.value, False)
 
     def test_category_selection_excludes_inactive_categories(self):
         inactive = Category.objects.create(
@@ -828,6 +903,147 @@ class CreatorSubmissionViewTests(TestCase):
         self.assertFalse(Creation.objects.exists())
         self.assertContains(response, 'file extension is not allowed')
 
+    def test_later_upload_failure_rolls_back_creation_and_cleans_new_files(self):
+        for order, label, key in (
+            (0, 'First attachment', 'first_attachment'),
+            (1, 'Second attachment', 'second_attachment'),
+        ):
+            CategoryField.objects.create(
+                category=self.category,
+                label=label,
+                key=key,
+                field_type=CategoryField.FieldType.FILE,
+                is_required=True,
+                allowed_extensions=['zip'],
+                display_order=order,
+            )
+        self.client.force_login(self.creator)
+        original_add = add_creation_asset
+        call_count = 0
+
+        def fail_second_upload(**kwargs):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 2:
+                raise OSError('simulated storage failure')
+            return original_add(**kwargs)
+
+        with self.assertLogs('creations.views', level='ERROR'):
+            with patch(
+                'creations.views.add_creation_asset',
+                side_effect=fail_second_upload,
+            ):
+                response = self.client.post(
+                    reverse(
+                        'creations:create',
+                        kwargs={'category_slug': self.category.slug},
+                    ),
+                    {
+                        'title': 'Partial upload',
+                        'upload_first_attachment': self.zip_upload('first.zip'),
+                        'upload_second_attachment': self.zip_upload('second.zip'),
+                    },
+                )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertContains(
+            response,
+            'submission could not be saved',
+            status_code=503,
+        )
+        self.assertFalse(Creation.objects.exists())
+        self.assertEqual(self._stored_file_count(), 0)
+
+    def test_validation_failure_after_upload_rolls_back_and_cleans_new_file(self):
+        CategoryField.objects.create(
+            category=self.category,
+            label='Download',
+            key='download',
+            field_type=CategoryField.FieldType.FILE,
+            is_required=True,
+            allowed_extensions=['zip'],
+        )
+        self.client.force_login(self.creator)
+
+        with patch(
+            'creations.views.validate_creation_for_submission',
+            side_effect=ValidationError({'download': 'Simulated validation failure.'}),
+        ):
+            response = self.client.post(
+                reverse(
+                    'creations:create',
+                    kwargs={'category_slug': self.category.slug},
+                ),
+                {
+                    'title': 'Invalid after persistence',
+                    'upload_download': self.zip_upload(),
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Creation.objects.exists())
+        self.assertEqual(self._stored_file_count(), 0)
+        self.assertContains(response, 'Simulated validation failure.')
+
+    def test_edit_upload_failure_does_not_delete_existing_asset(self):
+        first_field = CategoryField.objects.create(
+            category=self.category,
+            label='Existing attachment',
+            key='existing_attachment',
+            field_type=CategoryField.FieldType.FILE,
+            is_required=True,
+            allowed_extensions=['zip'],
+            display_order=0,
+        )
+        next_field = CategoryField.objects.create(
+            category=self.category,
+            label='New attachment',
+            key='new_attachment',
+            field_type=CategoryField.FieldType.FILE,
+            is_required=True,
+            allowed_extensions=['zip'],
+            display_order=1,
+        )
+        creation = Creation.objects.create(
+            creator=self.creator,
+            category=self.category,
+            title='Existing creation',
+            status=Creation.Status.APPROVED,
+        )
+        existing_asset = add_creation_asset(
+            creation,
+            self.creator,
+            self.zip_upload('existing.zip'),
+            CreationAsset.AssetType.CATEGORY_ATTACHMENT,
+            category_field=first_field,
+        )
+        creation.status = Creation.Status.APPROVED
+        creation.save(update_fields=('status',))
+        existing_path = existing_asset.file.path
+        self.client.force_login(self.creator)
+
+        with self.assertLogs('creations.views', level='ERROR'):
+            with patch(
+                'creations.views.add_creation_asset',
+                side_effect=OSError('simulated storage failure'),
+            ):
+                response = self.client.post(
+                    reverse('creations:edit', kwargs={'creation_id': creation.pk}),
+                    {
+                        'title': 'Changed title',
+                        f'upload_{next_field.key}': self.zip_upload('new.zip'),
+                    },
+                )
+
+        self.assertEqual(response.status_code, 503)
+        creation.refresh_from_db()
+        existing_asset.refresh_from_db()
+        self.assertEqual(creation.title, 'Existing creation')
+        self.assertEqual(creation.status, Creation.Status.APPROVED)
+        self.assertTrue(os.path.exists(existing_path))
+        self.assertEqual(creation.assets.count(), 1)
+        self.assertEqual(self._stored_file_count(), 1)
+
     def test_applications_apk_uses_dedicated_asset_type_and_scanner(self):
         applications = Category.objects.create(
             name='Applications',
@@ -861,6 +1077,44 @@ class CreatorSubmissionViewTests(TestCase):
         self.assertEqual(apk.asset_type, CreationAsset.AssetType.APPLICATION_APK)
         self.assertEqual(apk.scan_status, CreationAsset.ScanStatus.CLEAN)
         self.assertFalse(creation.field_values.exists())
+
+    def test_scanner_failure_retains_the_existing_private_quarantine(self):
+        applications = Category.objects.create(
+            name='Applications',
+            slug='applications',
+        )
+        self.client.force_login(self.creator)
+        parsed_apk = SimpleNamespace(
+            get_android_manifest_xml=lambda: object(),
+            get_package=lambda: 'com.example.quarantined',
+            get_androidversion_name=lambda: '1.0',
+            get_androidversion_code=lambda: '1',
+        )
+
+        with patch('creations.validators._parse_apk_file', return_value=parsed_apk):
+            with patch('creations.services.ClamAVScanner') as scanner_class:
+                scanner_class.return_value.scan.side_effect = ClamAVError('unavailable')
+                with self.assertLogs('creations.services', level='ERROR'):
+                    response = self.client.post(
+                        reverse(
+                            'creations:create',
+                            kwargs={'category_slug': applications.slug},
+                        ),
+                        {
+                            'title': 'Quarantined APK',
+                            'application_apks': self.apk_upload(),
+                        },
+                    )
+
+        creation = Creation.objects.get(title='Quarantined APK')
+        asset = creation.assets.get()
+        self.assertRedirects(
+            response,
+            reverse('creations:edit', kwargs={'creation_id': creation.pk}),
+        )
+        self.assertEqual(asset.scan_status, CreationAsset.ScanStatus.ERROR)
+        self.assertTrue(os.path.exists(asset.file.path))
+        self.assertFalse(asset.is_publicly_available)
 
     def test_edit_preserves_category_resubmits_and_is_owner_only(self):
         category_field = CategoryField.objects.create(
@@ -949,12 +1203,11 @@ class CreatorSubmissionViewTests(TestCase):
             detail,
             reverse('creations:asset-download', kwargs={'asset_id': asset.pk}),
         )
-        self.assertEqual(
-            self.client.get(
-                reverse('creations:asset-download', kwargs={'asset_id': asset.pk})
-            ).status_code,
-            200,
+        asset_response = self.client.get(
+            reverse('creations:asset-download', kwargs={'asset_id': asset.pk})
         )
+        self.assertEqual(asset_response.status_code, 200)
+        asset_response.close()
 
         response = self.client.post(
             reverse('creations:review-detail', kwargs={'creation_id': creation.pk}),
@@ -1124,3 +1377,34 @@ class LoginAndNavigationTests(TestCase):
             f"{reverse('accounts:login')}?next={reverse('creations:dashboard')}",
             fetch_redirect_response=False,
         )
+
+    def test_named_creation_routes_resolve_from_one_urlconf_mount(self):
+        expected_routes = {
+            'creations:home': ('/', 'home'),
+            'creations:dashboard': ('/creations/', 'dashboard'),
+            'creations:select-category': ('/creations/new/', 'select-category'),
+            'creations:create': (
+                '/creations/new/applications/',
+                'create',
+            ),
+            'creations:edit': ('/creations/42/edit/', 'edit'),
+            'creations:review-queue': ('/review/', 'review-queue'),
+            'creations:review-detail': ('/review/42/', 'review-detail'),
+            'creations:asset-download': ('/assets/42/download/', 'asset-download'),
+        }
+        route_kwargs = {
+            'creations:create': {'category_slug': 'applications'},
+            'creations:edit': {'creation_id': 42},
+            'creations:review-detail': {'creation_id': 42},
+            'creations:asset-download': {'asset_id': 42},
+        }
+
+        creations_mount_count = sum(
+            getattr(pattern, 'namespace', None) == 'creations'
+            for pattern in get_resolver().url_patterns
+        )
+        self.assertEqual(creations_mount_count, 1)
+        for name, (path, url_name) in expected_routes.items():
+            resolved_path = reverse(name, kwargs=route_kwargs.get(name))
+            self.assertEqual(resolved_path, path)
+            self.assertEqual(resolve(path).url_name, url_name)

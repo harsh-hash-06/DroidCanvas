@@ -12,6 +12,14 @@ from .validators import (
 )
 
 
+def _coerce_boolean(value):
+    if value == 'True':
+        return True
+    if value == 'False':
+        return False
+    raise ValueError('Select a true or false value.')
+
+
 class MultipleFileInput(forms.ClearableFileInput):
     allow_multiple_selected = True
 
@@ -78,7 +86,10 @@ class DynamicCreationForm(forms.Form):
                 continue
             self.fields[category_field.key] = self._build_category_field(category_field)
             if category_field.key in initial_values:
-                self.initial[category_field.key] = initial_values[category_field.key]
+                value = initial_values[category_field.key]
+                if category_field.field_type == CategoryField.FieldType.BOOLEAN:
+                    value = str(value)
+                self.initial[category_field.key] = value
 
         existing_file_field_ids = set()
         if instance is not None:
@@ -201,10 +212,14 @@ class DynamicCreationForm(forms.Form):
                 **common,
             )
         if field_type == CategoryField.FieldType.BOOLEAN:
-            return forms.BooleanField(
+            return forms.TypedChoiceField(
+                choices=(('True', 'Yes'), ('False', 'No')),
+                coerce=_coerce_boolean,
+                empty_value=None,
+                widget=forms.RadioSelect,
                 label=category_field.label,
                 help_text=category_field.help_text,
-                required=False,
+                required=required,
             )
         if field_type in (
             CategoryField.FieldType.SELECT,
