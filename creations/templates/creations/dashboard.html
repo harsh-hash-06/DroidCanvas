@@ -1,0 +1,20 @@
+{% extends "creations/base.html" %}
+
+{% block title %}Your creations{% endblock %}
+
+{% block content %}
+    <h1>Your creations</h1>
+    {% if creations %}
+        <ul>
+            {% for creation in creations %}
+                <li>
+                    {{ creation.title }} — {{ creation.category.name }}
+                    ({{ creation.get_status_display }})
+                    <a href="{% url 'creations:edit' creation_id=creation.pk %}">Edit</a>
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p>You have not submitted any creations yet.</p>
+    {% endif %}
+{% endblock %}

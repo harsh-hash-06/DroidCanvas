@@ -1,0 +1,29 @@
+{% extends "creations/base.html" %}
+
+{% block title %}{% if creation %}Edit{% else %}Submit{% endif %} a creation{% endblock %}
+
+{% block content %}
+    <h1>{% if creation %}Edit{% else %}Submit{% endif %} in {{ category.name }}</h1>
+    {% if creation %}
+        <h2>Current assets</h2>
+        <ul>
+            {% for asset in assets %}
+                <li>
+                    <a href="{% url 'creations:asset-download' asset_id=asset.pk %}">
+                        {{ asset.original_filename }}
+                    </a>
+                    — {{ asset.get_asset_type_display }}
+                </li>
+            {% empty %}
+                <li>No uploaded assets.</li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+    <form method="post" enctype="multipart/form-data">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button type="submit">
+            {% if creation %}Save changes{% else %}Submit for review{% endif %}
+        </button>
+    </form>
+{% endblock %}

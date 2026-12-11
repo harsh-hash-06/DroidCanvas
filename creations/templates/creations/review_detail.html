@@ -1,0 +1,60 @@
+{% extends "creations/base.html" %}
+
+{% block title %}Review {{ creation.title }}{% endblock %}
+
+{% block content %}
+    <h1>{{ creation.title }}</h1>
+    <p>Category: {{ creation.category.name }}</p>
+    <p>Creator: {{ creation.creator.get_username }}</p>
+    <p>{{ creation.description }}</p>
+
+    <h2>Category details</h2>
+    <dl>
+        {% for item in field_values %}
+            <dt>{{ item.category_field.label }}</dt>
+            <dd>{{ item.value }}</dd>
+        {% empty %}
+            <dd>No additional details.</dd>
+        {% endfor %}
+    </dl>
+
+    <h2>Assets</h2>
+    <ul>
+        {% for asset in assets %}
+            <li>
+                {% if not asset.requires_apk_scan or asset.scan_status == 'clean' %}
+                    <a href="{% url 'creations:asset-download' asset_id=asset.pk %}">
+                        {{ asset.original_filename }}
+                    </a>
+                {% else %}
+                    {{ asset.original_filename }}
+                {% endif %}
+                — {{ asset.get_asset_type_display }}
+                {% if asset.requires_apk_scan %}
+                    ({{ asset.get_scan_status_display }})
+                {% endif %}
+            </li>
+        {% empty %}
+            <li>No uploaded assets.</li>
+        {% endfor %}
+    </ul>
+
+    {% if moderation_records %}
+        <h2>Previous decisions</h2>
+        <ul>
+            {% for record in moderation_records %}
+                <li>
+                    {{ record.get_decision_display }} by
+                    {{ record.reviewer.get_username|default:"Former reviewer" }}
+                    {% if record.comment %} — {{ record.comment }}{% endif %}
+                </li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+
+    <form method="post">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button type="submit">Record decision</button>
+    </form>
+{% endblock %}

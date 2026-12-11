@@ -1,0 +1,12 @@
+{% extends "creations/base.html" %}
+
+{% block title %}Select a category{% endblock %}
+
+{% block content %}
+    <h1>Select a category</h1>
+    <form method="post">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button type="submit">Continue</button>
+    </form>
+{% endblock %}

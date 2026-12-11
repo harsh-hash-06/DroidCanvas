@@ -1,0 +1,22 @@
+{% extends "creations/base.html" %}
+
+{% block title %}Pending creation reviews{% endblock %}
+
+{% block content %}
+    <h1>Pending creation reviews</h1>
+    {% if creations %}
+        <ul>
+            {% for creation in creations %}
+                <li>
+                    {{ creation.title }} — {{ creation.category.name }}
+                    by {{ creation.creator.get_username }}
+                    <a href="{% url 'creations:review-detail' creation_id=creation.pk %}">
+                        Review
+                    </a>
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p>There are no pending creations.</p>
+    {% endif %}
+{% endblock %}
