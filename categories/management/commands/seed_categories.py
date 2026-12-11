@@ -10,7 +10,6 @@ INITIAL_CATEGORIES = (
         'description': 'Android applications.',
         'fields': (
             ('Package name', 'package_name', 'text', True, [], []),
-            ('APK file', 'apk_file', 'file', True, [], ['apk']),
             ('Minimum Android version', 'min_android_version', 'text', False, [], []),
         ),
     },
@@ -86,12 +85,13 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         created_categories = 0
         created_fields = 0
-        removed_categories = 0
+        obsolete_categories = Category.objects.filter(slug__in=OBSOLETE_CATEGORY_SLUGS)
+        deactivated_fields = CategoryField.objects.filter(
+            category__in=obsolete_categories,
+            is_active=True,
+        ).update(is_active=False)
 
-        for obsolete_category in Category.objects.filter(slug__in=OBSOLETE_CATEGORY_SLUGS):
-            obsolete_category.fields.all().delete()
-            obsolete_category.delete()
-            removed_categories += 1
+        deactivated_categories = obsolete_categories.filter(is_active=True).update(is_active=False)
 
         for category_data in INITIAL_CATEGORIES:
             category, category_created = Category.objects.get_or_create(
@@ -127,6 +127,7 @@ class Command(BaseCommand):
             self.style.SUCCESS(
                 f'Seeded categories: {created_categories} created, '
                 f'{created_fields} fields created, '
-                f'{removed_categories} obsolete categories removed.'
+                f'{deactivated_categories} obsolete categories deactivated, '
+                f'{deactivated_fields} obsolete fields deactivated.'
             )
         )
