@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import os
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -119,6 +120,15 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+
+PRIVATE_MEDIA_ROOT = Path(
+    os.environ.get('DROIDCANVAS_PRIVATE_MEDIA_ROOT', str(BASE_DIR / 'private_uploads'))
+)
+
+CLAMD_HOST = os.environ.get('DROIDCANVAS_CLAMD_HOST', '127.0.0.1')
+CLAMD_PORT = int(os.environ.get('DROIDCANVAS_CLAMD_PORT', '3310'))
+CLAMD_UNIX_SOCKET = os.environ.get('DROIDCANVAS_CLAMD_UNIX_SOCKET', '')
+CLAMD_TIMEOUT = float(os.environ.get('DROIDCANVAS_CLAMD_TIMEOUT', '60'))
 
 
 # Email
