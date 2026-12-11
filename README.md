@@ -1,6 +1,14 @@
 # DroidCanvas
 Android Digital Creations Catalogue &amp; Community Platform
 
+## Creation workflow
+
+Sign in at `/accounts/login/`. Creators can manage their submissions at
+`/creations/` and reviewers can process pending submissions at `/review/`.
+Submission forms use the active fields configured for the selected category;
+new submissions and edits are reviewed before their assets become public.
+Administrators do not receive creation moderation access.
+
 ## Private creation uploads and APK scanning
 
 Creation uploads are stored under `DROIDCANVAS_PRIVATE_MEDIA_ROOT` (default:
@@ -32,3 +40,7 @@ The application does not install ClamAV or send uploads to external scanning
 services. Keep the daemon available before enabling APK submissions; when it
 is unavailable, APKs are retained privately with a failed scan status and
 cannot be approved for public access.
+
+The automated tests use a simulated ClamAV protocol response. They do not
+verify a running daemon; deployment must test against its configured `clamd`
+instance before treating APK scanning as production-ready.

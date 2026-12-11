@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}DroidCanvas{% endblock %}</title>
+</head>
+<body>
+    <header>
+        <nav aria-label="Main navigation">
+            <a href="{% url 'creations:home' %}">DroidCanvas</a>
+            {% if user.is_authenticated %}
+                {% if user.is_active and user.profile.is_active %}
+                    {% if user.profile.role == 'creator' %}
+                        <a href="{% url 'creations:dashboard' %}">My creations</a>
+                        <a href="{% url 'creations:select-category' %}">Submit a creation</a>
+                    {% elif user.profile.role == 'reviewer' %}
+                        <a href="{% url 'creations:review-queue' %}">Review queue</a>
+                    {% endif %}
+                {% endif %}
+                {% if user.is_staff %}
+                    <a href="{% url 'admin:index' %}">Administration</a>
+                {% endif %}
+                <span>Signed in as {{ user.get_username }}</span>
+                <form method="post" action="{% url 'accounts:logout' %}">
+                    {% csrf_token %}
+                    <button type="submit">Sign out</button>
+                </form>
+            {% else %}
+                <a href="{% url 'accounts:login' %}">Sign in</a>
+            {% endif %}
+        </nav>
+    </header>
+    <main>
+        {% if messages %}
+            <ul aria-live="polite">
+                {% for message in messages %}
+                    <li>{{ message }}</li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+        {% block content %}{% endblock %}
+    </main>
+</body>
+</html>

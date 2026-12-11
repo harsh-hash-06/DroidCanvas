@@ -18,6 +18,7 @@ from accounts.models import UserProfile
 from categories.models import Category, CategoryField
 
 from .clamav import ClamAVError, ClamAVScanner
+from .forms import DynamicCreationForm
 from .models import Creation, CreationAsset, CreationFieldValue, ModerationRecord
 from .services import (
     AssetQuarantinedError,
@@ -544,3 +545,582 @@ class CreationTestCase(TestCase):
     def test_clamav_tcp_configuration_rejects_non_loopback_hosts(self):
         with self.assertRaises(ClamAVError):
             ClamAVScanner().scan(BytesIO(b'APK bytes'))
+
+
+class CreatorSubmissionViewTests(TestCase):
+    def setUp(self):
+        self.storage_directory = tempfile.TemporaryDirectory()
+        self.old_storage_location = private_asset_storage._location
+        private_asset_storage._location = self.storage_directory.name
+        private_asset_storage.__dict__.pop('location', None)
+        self.addCleanup(self._restore_storage)
+
+        user_model = get_user_model()
+        self.creator = user_model.objects.create_user(
+            username='workflow-creator',
+            password='test-password',
+        )
+        self.reviewer = user_model.objects.create_user(
+            username='workflow-reviewer',
+            password='test-password',
+        )
+        self.reviewer.profile.role = UserProfile.Role.REVIEWER
+        self.reviewer.profile.save(update_fields=('role',))
+        self.administrator = user_model.objects.create_user(
+            username='workflow-admin',
+            password='test-password',
+        )
+        self.administrator.profile.role = UserProfile.Role.ADMINISTRATOR
+        self.administrator.profile.save(update_fields=('role',))
+        self.category = Category.objects.create(
+            name='Workflow samples',
+            slug='workflow-samples',
+        )
+
+    def _restore_storage(self):
+        private_asset_storage._location = self.old_storage_location
+        private_asset_storage.__dict__.pop('location', None)
+        self.storage_directory.cleanup()
+
+    def test_dynamic_form_supports_existing_non_file_field_types(self):
+        field_types = (
+            CategoryField.FieldType.TEXT,
+            CategoryField.FieldType.TEXTAREA,
+            CategoryField.FieldType.INTEGER,
+            CategoryField.FieldType.DECIMAL,
+            CategoryField.FieldType.BOOLEAN,
+            CategoryField.FieldType.SELECT,
+            CategoryField.FieldType.MULTI_SELECT,
+            CategoryField.FieldType.URL,
+        )
+        for index, field_type in enumerate(field_types):
+            CategoryField.objects.create(
+                category=self.category,
+                label=f'Field {index}',
+                key=f'field_{index}',
+                field_type=field_type,
+                choices=['First', 'Second'] if field_type in (
+                    CategoryField.FieldType.SELECT,
+                    CategoryField.FieldType.MULTI_SELECT,
+                ) else [],
+            )
+
+        form = DynamicCreationForm(category=self.category)
+
+        self.assertEqual(len(form.fields), 3 + len(field_types))
+        self.assertIn('First', [choice[0] for choice in form.fields['field_5'].choices])
+        self.assertEqual(
+            form.fields['field_6'].widget.allow_multiple_selected,
+            True,
+        )
+
+    def test_submission_saves_normalized_dynamic_values_as_pending(self):
+        fields = (
+            ('Text', 'text', CategoryField.FieldType.TEXT, True, []),
+            ('Notes', 'notes', CategoryField.FieldType.TEXTAREA, False, []),
+            ('Count', 'count', CategoryField.FieldType.INTEGER, True, []),
+            ('Scale', 'scale', CategoryField.FieldType.DECIMAL, True, []),
+            ('Enabled', 'enabled', CategoryField.FieldType.BOOLEAN, False, []),
+            ('Style', 'style', CategoryField.FieldType.SELECT, True, ['Flat', 'Line']),
+            ('Targets', 'targets', CategoryField.FieldType.MULTI_SELECT, False, ['A', 'B']),
+            ('Website', 'website', CategoryField.FieldType.URL, False, []),
+        )
+        for label, key, field_type, required, choices in fields:
+            CategoryField.objects.create(
+                category=self.category,
+                label=label,
+                key=key,
+                field_type=field_type,
+                is_required=required,
+                choices=choices,
+            )
+
+        self.client.force_login(self.creator)
+        response = self.client.post(
+            reverse(
+                'creations:create',
+                kwargs={'category_slug': self.category.slug},
+            ),
+            {
+                'title': 'Workflow creation',
+                'description': 'A test submission',
+                'text': 'A value',
+                'notes': 'Additional notes',
+                'count': '7',
+                'scale': '12.50',
+                'style': 'Flat',
+                'targets': ['A', 'B'],
+                'website': 'https://example.com',
+            },
+        )
+
+        self.assertRedirects(response, reverse('creations:dashboard'))
+        creation = Creation.objects.get(title='Workflow creation')
+        self.assertEqual(creation.status, Creation.Status.PENDING)
+        values = {
+            item.category_field.key: item.value
+            for item in creation.field_values.select_related('category_field')
+        }
+        self.assertEqual(values['text'], 'A value')
+        self.assertEqual(values['count'], 7)
+        self.assertEqual(values['scale'], '12.50')
+        self.assertFalse(values['enabled'])
+        self.assertEqual(values['style'], 'Flat')
+        self.assertEqual(values['targets'], ['A', 'B'])
+
+    def test_required_dynamic_values_are_validated_before_creation(self):
+        CategoryField.objects.create(
+            category=self.category,
+            label='Required style',
+            key='required_style',
+            field_type=CategoryField.FieldType.SELECT,
+            is_required=True,
+            choices=['Flat', 'Line'],
+        )
+        self.client.force_login(self.creator)
+
+        response = self.client.post(
+            reverse(
+                'creations:create',
+                kwargs={'category_slug': self.category.slug},
+            ),
+            {'title': 'Incomplete'},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Creation.objects.exists())
+        self.assertContains(response, 'This field is required.')
+
+    def test_category_selection_excludes_inactive_categories(self):
+        inactive = Category.objects.create(
+            name='Inactive category',
+            slug='inactive-category',
+            is_active=False,
+        )
+        self.client.force_login(self.creator)
+
+        response = self.client.get(reverse('creations:select-category'))
+
+        self.assertContains(response, self.category.name)
+        self.assertNotContains(response, inactive.name)
+        response = self.client.post(
+            reverse('creations:select-category'),
+            {'category': inactive.pk},
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_dashboard_is_creator_only_and_lists_only_owned_creations(self):
+        own_creation = Creation.objects.create(
+            creator=self.creator,
+            category=self.category,
+            title='Own creation',
+        )
+        other_creator = get_user_model().objects.create_user(
+            username='another-creator',
+            password='test-password',
+        )
+        Creation.objects.create(
+            creator=other_creator,
+            category=self.category,
+            title='Other creation',
+        )
+        self.client.force_login(self.creator)
+
+        response = self.client.get(reverse('creations:dashboard'))
+
+        self.assertContains(response, own_creation.title)
+        self.assertNotContains(response, 'Other creation')
+
+        for user in (self.reviewer, self.administrator):
+            self.client.force_login(user)
+            self.assertEqual(
+                self.client.get(reverse('creations:dashboard')).status_code,
+                403,
+            )
+
+    @staticmethod
+    def image_upload(name='preview.png'):
+        content = BytesIO()
+        Image.new('RGB', (2, 2), color='blue').save(content, format='PNG')
+        return SimpleUploadedFile(name, content.getvalue())
+
+    @staticmethod
+    def zip_upload(name='download.zip'):
+        content = BytesIO()
+        with zipfile.ZipFile(content, 'w') as archive:
+            archive.writestr('readme.txt', 'test')
+        return SimpleUploadedFile(name, content.getvalue())
+
+    @staticmethod
+    def apk_upload(name='application.apk'):
+        content = BytesIO()
+        with zipfile.ZipFile(content, 'w') as archive:
+            archive.writestr('AndroidManifest.xml', b'<manifest/>')
+            archive.writestr('classes.dex', b'dex\n035\x00')
+        return SimpleUploadedFile(name, content.getvalue())
+
+    def test_submission_accepts_category_attachment_and_multiple_previews(self):
+        file_field = CategoryField.objects.create(
+            category=self.category,
+            label='Download',
+            key='download',
+            field_type=CategoryField.FieldType.FILE,
+            is_required=True,
+            allowed_extensions=['zip'],
+            max_file_size=1024,
+        )
+        self.client.force_login(self.creator)
+
+        response = self.client.post(
+            reverse(
+                'creations:create',
+                kwargs={'category_slug': self.category.slug},
+            ),
+            {
+                'title': 'Assets included',
+                f'upload_{file_field.key}': self.zip_upload(),
+                'preview_images': [
+                    self.image_upload('first.png'),
+                    self.image_upload('second.png'),
+                ],
+            },
+        )
+
+        self.assertRedirects(response, reverse('creations:dashboard'))
+        creation = Creation.objects.get(title='Assets included')
+        self.assertEqual(
+            creation.assets.filter(
+                asset_type=CreationAsset.AssetType.CATEGORY_ATTACHMENT,
+                category_field=file_field,
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            creation.assets.filter(
+                asset_type=CreationAsset.AssetType.PREVIEW_IMAGE,
+            ).count(),
+            2,
+        )
+
+    def test_invalid_category_attachment_is_rejected_before_creation(self):
+        CategoryField.objects.create(
+            category=self.category,
+            label='Download',
+            key='download',
+            field_type=CategoryField.FieldType.FILE,
+            is_required=True,
+            allowed_extensions=['zip'],
+        )
+        self.client.force_login(self.creator)
+
+        response = self.client.post(
+            reverse(
+                'creations:create',
+                kwargs={'category_slug': self.category.slug},
+            ),
+            {
+                'title': 'Invalid asset',
+                'upload_download': SimpleUploadedFile('payload.txt', b'not a zip'),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Creation.objects.exists())
+        self.assertContains(response, 'file extension is not allowed')
+
+    def test_applications_apk_uses_dedicated_asset_type_and_scanner(self):
+        applications = Category.objects.create(
+            name='Applications',
+            slug='applications',
+        )
+        self.client.force_login(self.creator)
+        parsed_apk = SimpleNamespace(
+            get_android_manifest_xml=lambda: object(),
+            get_package=lambda: 'com.example.workflow',
+            get_androidversion_name=lambda: '1.0',
+            get_androidversion_code=lambda: '1',
+        )
+
+        with patch('creations.validators._parse_apk_file', return_value=parsed_apk):
+            with patch('creations.services.ClamAVScanner') as scanner_class:
+                scanner_class.return_value.scan.return_value = True
+                response = self.client.post(
+                    reverse(
+                        'creations:create',
+                        kwargs={'category_slug': applications.slug},
+                    ),
+                    {
+                        'title': 'APK upload',
+                        'application_apks': self.apk_upload(),
+                    },
+                )
+
+        self.assertRedirects(response, reverse('creations:dashboard'))
+        creation = Creation.objects.get(title='APK upload')
+        apk = creation.assets.get()
+        self.assertEqual(apk.asset_type, CreationAsset.AssetType.APPLICATION_APK)
+        self.assertEqual(apk.scan_status, CreationAsset.ScanStatus.CLEAN)
+        self.assertFalse(creation.field_values.exists())
+
+    def test_edit_preserves_category_resubmits_and_is_owner_only(self):
+        category_field = CategoryField.objects.create(
+            category=self.category,
+            label='Setting',
+            key='setting',
+            field_type=CategoryField.FieldType.TEXT,
+        )
+        creation = Creation.objects.create(
+            creator=self.creator,
+            category=self.category,
+            title='Approved creation',
+            status=Creation.Status.APPROVED,
+        )
+        CreationFieldValue.objects.create(
+            creation=creation,
+            category_field=category_field,
+            value='old',
+        )
+        self.client.force_login(self.creator)
+
+        response = self.client.post(
+            reverse('creations:edit', kwargs={'creation_id': creation.pk}),
+            {
+                'title': 'Updated creation',
+                'description': 'Edited',
+                'setting': 'new',
+            },
+        )
+
+        self.assertRedirects(response, reverse('creations:dashboard'))
+        creation.refresh_from_db()
+        self.assertEqual(creation.category, self.category)
+        self.assertEqual(creation.title, 'Updated creation')
+        self.assertEqual(creation.status, Creation.Status.PENDING)
+        self.assertEqual(
+            creation.field_values.get(category_field=category_field).value,
+            'new',
+        )
+
+        other_creator = get_user_model().objects.create_user(
+            username='edit-other-owner',
+            password='test-password',
+        )
+        self.client.force_login(other_creator)
+        self.assertEqual(
+            self.client.get(
+                reverse('creations:edit', kwargs={'creation_id': creation.pk})
+            ).status_code,
+            404,
+        )
+
+    def test_reviewer_queue_shows_pending_items_and_records_approval(self):
+        creation = Creation.objects.create(
+            creator=self.creator,
+            category=self.category,
+            title='Pending review',
+            description='Review details',
+        )
+        field = CategoryField.objects.create(
+            category=self.category,
+            label='Setting',
+            key='setting',
+        )
+        CreationFieldValue.objects.create(
+            creation=creation,
+            category_field=field,
+            value='review value',
+        )
+        asset = add_creation_asset(
+            creation,
+            self.creator,
+            self.image_upload(),
+            CreationAsset.AssetType.PREVIEW_IMAGE,
+        )
+        self.client.force_login(self.reviewer)
+
+        queue = self.client.get(reverse('creations:review-queue'))
+        self.assertContains(queue, creation.title)
+        detail = self.client.get(
+            reverse('creations:review-detail', kwargs={'creation_id': creation.pk})
+        )
+        self.assertContains(detail, 'Review details')
+        self.assertContains(detail, 'review value')
+        self.assertContains(
+            detail,
+            reverse('creations:asset-download', kwargs={'asset_id': asset.pk}),
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse('creations:asset-download', kwargs={'asset_id': asset.pk})
+            ).status_code,
+            200,
+        )
+
+        response = self.client.post(
+            reverse('creations:review-detail', kwargs={'creation_id': creation.pk}),
+            {'decision': ModerationRecord.Decision.APPROVED, 'comment': 'Looks good'},
+        )
+
+        self.assertRedirects(response, reverse('creations:review-queue'))
+        creation.refresh_from_db()
+        self.assertEqual(creation.status, Creation.Status.APPROVED)
+        record = creation.moderation_records.get()
+        self.assertEqual(record.reviewer, self.reviewer)
+        self.assertEqual(record.comment, 'Looks good')
+        self.assertFalse(
+            self.client.get(reverse('creations:review-queue')).context['creations']
+        )
+
+    def test_reviewer_can_reject_with_comment(self):
+        creation = Creation.objects.create(
+            creator=self.creator,
+            category=self.category,
+            title='Needs work',
+        )
+        self.client.force_login(self.reviewer)
+
+        response = self.client.post(
+            reverse('creations:review-detail', kwargs={'creation_id': creation.pk}),
+            {'decision': ModerationRecord.Decision.REJECTED, 'comment': 'Please revise'},
+        )
+
+        self.assertRedirects(response, reverse('creations:review-queue'))
+        creation.refresh_from_db()
+        self.assertEqual(creation.status, Creation.Status.REJECTED)
+        self.assertEqual(
+            creation.moderation_records.get().comment,
+            'Please revise',
+        )
+
+    def test_creator_and_administrator_cannot_access_reviewer_views(self):
+        creation = Creation.objects.create(
+            creator=self.creator,
+            category=self.category,
+            title='Private review',
+        )
+        queue_url = reverse('creations:review-queue')
+        detail_url = reverse(
+            'creations:review-detail',
+            kwargs={'creation_id': creation.pk},
+        )
+
+        for user in (self.creator, self.administrator):
+            self.client.force_login(user)
+            self.assertEqual(self.client.get(queue_url).status_code, 403)
+            self.assertEqual(
+                self.client.post(
+                    detail_url,
+                    {'decision': ModerationRecord.Decision.APPROVED},
+                ).status_code,
+                403,
+            )
+
+    def test_approval_validation_errors_keep_creation_pending(self):
+        CategoryField.objects.create(
+            category=self.category,
+            label='Required value',
+            key='required_value',
+            is_required=True,
+        )
+        creation = Creation.objects.create(
+            creator=self.creator,
+            category=self.category,
+            title='Incomplete pending',
+        )
+        self.client.force_login(self.reviewer)
+
+        response = self.client.post(
+            reverse('creations:review-detail', kwargs={'creation_id': creation.pk}),
+            {'decision': ModerationRecord.Decision.APPROVED},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        creation.refresh_from_db()
+        self.assertEqual(creation.status, Creation.Status.PENDING)
+        self.assertFalse(creation.moderation_records.exists())
+
+
+class LoginAndNavigationTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.creator = user_model.objects.create_user(
+            username='login-creator',
+            password='test-password',
+        )
+        self.reviewer = user_model.objects.create_user(
+            username='login-reviewer',
+            password='test-password',
+        )
+        self.reviewer.profile.role = UserProfile.Role.REVIEWER
+        self.reviewer.profile.save(update_fields=('role',))
+        self.administrator = user_model.objects.create_user(
+            username='login-admin',
+            password='test-password',
+        )
+        self.administrator.profile.role = UserProfile.Role.ADMINISTRATOR
+        self.administrator.profile.save(update_fields=('role',))
+
+    def test_login_redirects_creator_and_reviewer_to_their_workflows(self):
+        response = self.client.post(
+            reverse('accounts:login'),
+            {'username': self.creator.username, 'password': 'test-password'},
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.redirect_chain,
+            [
+                (reverse('creations:home'), 302),
+                (reverse('creations:dashboard'), 302),
+            ],
+        )
+        self.assertContains(response, 'My creations')
+
+        self.client.logout()
+        response = self.client.post(
+            reverse('accounts:login'),
+            {'username': self.reviewer.username, 'password': 'test-password'},
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.redirect_chain,
+            [
+                (reverse('creations:home'), 302),
+                (reverse('creations:review-queue'), 302),
+            ],
+        )
+        self.assertContains(response, 'Review queue')
+
+    def test_admin_landing_has_no_moderation_navigation(self):
+        response = self.client.post(
+            reverse('accounts:login'),
+            {
+                'username': self.administrator.username,
+                'password': 'test-password',
+            },
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'does not currently have access')
+        self.assertNotContains(response, 'Review queue')
+
+    def test_anonymous_creator_page_redirects_to_login_and_logout_uses_post(self):
+        response = self.client.get(reverse('creations:dashboard'))
+        self.assertRedirects(
+            response,
+            f"{reverse('accounts:login')}?next={reverse('creations:dashboard')}",
+            fetch_redirect_response=False,
+        )
+
+        self.client.force_login(self.creator)
+        self.assertEqual(
+            self.client.post(reverse('accounts:logout')).status_code,
+            302,
+        )
+        self.assertRedirects(
+            self.client.get(reverse('creations:dashboard')),
+            f"{reverse('accounts:login')}?next={reverse('creations:dashboard')}",
+            fetch_redirect_response=False,
+        )

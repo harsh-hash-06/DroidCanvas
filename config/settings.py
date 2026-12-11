@@ -55,6 +55,8 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = 'config.urls'
+LOGIN_REDIRECT_URL = 'creations:home'
+LOGOUT_REDIRECT_URL = 'accounts:login'
 
 TEMPLATES = [
     {
