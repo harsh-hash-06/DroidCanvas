@@ -1,6 +1,43 @@
 # DroidCanvas
 Android Digital Creations Catalogue &amp; Community Platform
 
+## Local PostgreSQL setup
+
+DroidCanvas uses PostgreSQL 19 for local development. Install PostgreSQL using
+the official Windows installer and set a password for its `postgres` user.
+pgAdmin 4, included with the installer, is an optional graphical management
+tool.
+
+Create the development database from PowerShell (enter the PostgreSQL password
+when prompted):
+
+```powershell
+createdb -W -U postgres -h localhost -p 5432 droidcanvas_db
+```
+
+If `createdb` is not on `PATH`, run it from PostgreSQL's `bin` directory or add
+that directory to `PATH`. If `droidcanvas_db` already exists, do not create it
+again.
+
+Copy the example environment file and edit `.env` to set the password chosen
+during installation:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Keep the real password only in `.env` or your local environment; `.env` is
+ignored by Git. The example file contains placeholder values only. Install the
+Python dependencies, then initialize the database and categories:
+
+```powershell
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+.\venv\Scripts\python.exe manage.py check
+.\venv\Scripts\python.exe manage.py migrate
+.\venv\Scripts\python.exe manage.py seed_categories
+.\venv\Scripts\python.exe manage.py runserver
+```
+
 ## Creation workflow
 
 Sign in at `/accounts/login/`. Creators can manage their submissions at
