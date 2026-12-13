@@ -221,6 +221,7 @@ p {
     gap: var(--space-3);
 }
 
+feature/public-homepage
 .homepage-intro {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.9fr);
@@ -412,6 +413,8 @@ p {
     text-decoration: underline;
 }
 
+
+main
 .site-messages {
     display: grid;
     gap: var(--space-2);
@@ -503,6 +506,10 @@ textarea:disabled {
     background: var(--color-surface);
 }
 
+feature/public-homepage
+
+feature/interactions-detail
+main
 .button-resource {
     background: var(--color-text-primary);
     color: var(--color-surface);
@@ -513,6 +520,10 @@ textarea:disabled {
     color: var(--color-surface);
 }
 
+feature/public-homepage
+
+main
+main
 input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]),
 select,
 textarea {
@@ -542,6 +553,10 @@ form p {
     margin-bottom: var(--space-4);
 }
 
+feature/public-homepage
+
+feature/interactions-detail
+main
 .creation-card:not(.creation-card--item),
 .engagement-card {
     min-width: 0;
@@ -688,6 +703,11 @@ form p {
     color: var(--color-text-primary);
 }
 
+feature/public-homepage
+
+
+main
+main
 .site-messages {
     min-width: 0;
 }
@@ -1016,10 +1036,15 @@ form p {
         margin-inline: auto;
     }
 
+feature/public-homepage
+
+feature/interactions-detail
+main
     .creation-layout {
         grid-template-columns: minmax(0, 1fr);
     }
 
+feature/public-homepage
     .homepage-footer__inner {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -1042,6 +1067,9 @@ form p {
     .homepage-visual-phone {
         width: min(42%, 12rem);
     }
+
+main
+main
 }
 
 @media (max-width: 520px) {
@@ -1060,6 +1088,7 @@ form p {
         padding-top: var(--space-5);
     }
 
+feature/public-homepage
     .homepage-footer__inner {
         width: min(calc(100% - 1.25rem), var(--content-width));
         grid-template-columns: minmax(0, 1fr);
@@ -1071,11 +1100,19 @@ form p {
         grid-column: auto;
     }
 
+
+feature/interactions-detail
+main
     .creation-field {
         grid-template-columns: minmax(0, 1fr);
         gap: var(--space-1);
     }
 
+feature/public-homepage
+
+
+main
+main
     .category-section__identity {
         align-items: flex-start;
     }
