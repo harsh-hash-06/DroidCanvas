@@ -1,0 +1,90 @@
+<article class="creation-card creation-card--item">
+    <div class="creation-card__preview">
+        {% if card.preview_asset and card.preview_asset.asset_type == "preview_image" %}
+            <img
+                src="{% url 'creations:asset-download' asset_id=card.preview_asset.pk %}"
+                alt="{{ card.preview_alt|default:card.creation.title }}"
+                loading="lazy"
+                decoding="async">
+        {% elif card.preview_url %}
+            <img
+                src="{{ card.preview_url }}"
+                alt="{{ card.preview_alt|default:card.creation.title }}"
+                loading="lazy"
+                decoding="async">
+        {% endif %}
+        <div
+            class="creation-card__placeholder"
+            role="img"
+            aria-label="{{ card.creation.title }} preview unavailable"
+            {% if card.preview_asset and card.preview_asset.asset_type == "preview_image" or card.preview_url %}hidden{% endif %}>
+            <svg class="creation-card__placeholder-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <circle cx="8.5" cy="8.5" r="1.5" />
+                <path d="m21 15-5-5L5 21" />
+            </svg>
+        </div>
+    </div>
+
+    <div class="creation-card__body">
+        <h3 class="creation-card__title">
+            {% if card.creation_url %}
+                <a class="creation-card__title-link" href="{{ card.creation_url }}">
+                    {{ card.creation.title }}
+                </a>
+            {% else %}
+                {{ card.creation.title }}
+            {% endif %}
+        </h3>
+        {% if card.category_metadata %}
+            <p class="creation-card__metadata">{{ card.category_metadata }}</p>
+        {% endif %}
+        <div class="creation-card__details">
+            {% with first_name=card.creator_first_name|default:card.creation.creator.first_name last_name=card.creator_last_name|default:card.creation.creator.last_name %}
+                <div class="creation-card__creator">
+                    {% if card.creator_url %}
+                        <a class="creation-card__creator-link" href="{{ card.creator_url }}">
+                    {% else %}
+                        <span class="creation-card__creator-link">
+                    {% endif %}
+                    {% if card.creator_avatar_url %}
+                        <img
+                            class="creation-card__avatar"
+                            src="{{ card.creator_avatar_url }}"
+                            alt=""
+                            loading="lazy"
+                            decoding="async">
+                    {% elif card.creation.creator.profile.profile_picture %}
+                        <img
+                            class="creation-card__avatar"
+                            src="{{ card.creation.creator.profile.profile_picture.url }}"
+                            alt=""
+                            loading="lazy"
+                            decoding="async">
+                    {% else %}
+                        <span class="creation-card__avatar creation-card__avatar--initials" aria-hidden="true">
+                            {% if first_name and last_name %}
+                                {{ first_name|first|upper }}{{ last_name|first|upper }}
+                            {% elif first_name %}
+                                {{ first_name|first|upper }}
+                            {% else %}
+                                {{ card.creator_name|default:card.creation.creator.get_username|first|upper }}
+                            {% endif %}
+                        </span>
+                    {% endif %}
+                    <span class="creation-card__creator-name">
+                        By {{ card.creator_name|default:card.creation.creator.profile.display_name|default:card.creation.creator.get_full_name|default:card.creation.creator.get_username }}
+                    </span>
+                    {% if card.creator_url %}
+                        </a>
+                    {% else %}
+                        </span>
+                    {% endif %}
+                </div>
+            {% endwith %}
+            {% if card.engagement_summary %}
+                <p class="creation-card__engagement">{{ card.engagement_summary }}</p>
+            {% endif %}
+        </div>
+    </div>
+</article>

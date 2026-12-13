@@ -4,6 +4,7 @@ from django.test import TestCase
 from django.core.management import call_command
 from io import StringIO
 
+from .display_order import CATEGORY_DISPLAY_ORDER, order_categories_for_display
 from .models import Category, CategoryField
 
 
@@ -107,6 +108,17 @@ class CategoryFoundationTests(TestCase):
             'Notification Sounds',
         }
         self.assertEqual(set(Category.objects.values_list('name', flat=True)), expected_names)
+
+    def test_categories_use_the_agreed_display_order(self):
+        for slug in reversed(CATEGORY_DISPLAY_ORDER):
+            Category.objects.create(name=slug, slug=slug)
+
+        categories = order_categories_for_display(Category.objects.all())
+
+        self.assertEqual(
+            [category.slug for category in categories],
+            list(CATEGORY_DISPLAY_ORDER),
+        )
 
     def test_seed_deactivates_camera_preset_upload_field_without_deleting_it(self):
         category = Category.objects.create(
