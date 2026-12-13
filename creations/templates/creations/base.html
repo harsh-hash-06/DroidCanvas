@@ -1,45 +1,51 @@
+{% load static %}
 <!doctype html>
 <html lang="en">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}DroidCanvas{% endblock %}</title>
+    <link rel="stylesheet" href="{% static 'creations/site.css' %}">
 </head>
-<body>
-    <header>
-        <nav aria-label="Main navigation">
-            <a href="{% url 'creations:home' %}">DroidCanvas</a>
-            {% if user.is_authenticated %}
-                {% if user.is_active and user.profile.is_active %}
-                    {% if user.profile.role == 'creator' %}
-                        <a href="{% url 'creations:dashboard' %}">My creations</a>
-                        <a href="{% url 'creations:select-category' %}">Submit a creation</a>
-                    {% elif user.profile.role == 'reviewer' %}
-                        <a href="{% url 'creations:review-queue' %}">Review queue</a>
+<body class="site-body">
+    <header class="site-header">
+        <nav class="site-nav" aria-label="Main navigation">
+            <a class="site-brand" href="{% url 'creations:home' %}">DroidCanvas</a>
+            <div class="site-nav-links">
+                {% if user.is_authenticated %}
+                    {% if user.is_active and user.profile.is_active %}
+                        {% if user.profile.role == 'creator' %}
+                            <a href="{% url 'creations:dashboard' %}">My creations</a>
+                            <a href="{% url 'creations:select-category' %}">Submit a creation</a>
+                        {% elif user.profile.role == 'reviewer' %}
+                            <a href="{% url 'creations:review-queue' %}">Review queue</a>
+                        {% endif %}
                     {% endif %}
+                    {% if user.is_staff %}
+                        <a href="{% url 'admin:index' %}">Administration</a>
+                    {% endif %}
+                    <span class="site-identity">Signed in as {{ user.get_username }}</span>
+                    <form class="site-logout" method="post" action="{% url 'accounts:logout' %}">
+                        {% csrf_token %}
+                        <button type="submit">Sign out</button>
+                    </form>
+                {% else %}
+                    <a href="{% url 'accounts:login' %}">Sign in</a>
                 {% endif %}
-                {% if user.is_staff %}
-                    <a href="{% url 'admin:index' %}">Administration</a>
-                {% endif %}
-                <span>Signed in as {{ user.get_username }}</span>
-                <form method="post" action="{% url 'accounts:logout' %}">
-                    {% csrf_token %}
-                    <button type="submit">Sign out</button>
-                </form>
-            {% else %}
-                <a href="{% url 'accounts:login' %}">Sign in</a>
-            {% endif %}
+            </div>
         </nav>
     </header>
-    <main>
+    <main class="site-main">
         {% if messages %}
-            <ul aria-live="polite">
+            <ul class="site-messages" aria-live="polite">
                 {% for message in messages %}
-                    <li>{{ message }}</li>
+                    <li class="site-message">{{ message }}</li>
                 {% endfor %}
             </ul>
         {% endif %}
         {% block content %}{% endblock %}
     </main>
+    {% block page_footer %}{% endblock %}
+    <script src="{% static 'creations/site.js' %}" defer></script>
 </body>
 </html>

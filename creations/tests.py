@@ -10,7 +10,8 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
-from django.test import Client, TestCase, override_settings
+from django.template.loader import render_to_string
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import get_resolver, resolve, reverse
 from PIL import Image
 
@@ -1408,3 +1409,266 @@ class LoginAndNavigationTests(TestCase):
             resolved_path = reverse(name, kwargs=route_kwargs.get(name))
             self.assertEqual(resolved_path, path)
             self.assertEqual(resolve(path).url_name, url_name)
+
+class FoundationComponentTests(SimpleTestCase):
+    @staticmethod
+    def _card(title, username, first_name='', last_name='', profile_picture_url='', **overrides):
+        creator = SimpleNamespace(
+            get_username=username,
+            get_full_name=' '.join((first_name, last_name)).strip(),
+            first_name=first_name,
+            last_name=last_name,
+            profile=SimpleNamespace(
+                display_name='',
+                profile_picture=(
+                    SimpleNamespace(url=profile_picture_url)
+                    if profile_picture_url
+                    else ''
+                ),
+            ),
+        )
+        values = {
+            'creation_url': '',
+            'preview_asset': None,
+            'preview_url': '',
+            'preview_alt': '',
+            'creator_avatar_url': '',
+            'creator_url': '',
+            'creator_first_name': '',
+            'creator_last_name': '',
+            'creator_name': '',
+            'category_metadata': '',
+            'engagement_summary': '',
+        }
+        values.update(overrides)
+        return SimpleNamespace(
+            creation=SimpleNamespace(title=title, creator=creator),
+            **values,
+        )
+
+    def test_creation_card_renders_preview_creator_metadata_and_engagement(self):
+        card = self._card(
+            'Lumen Player',
+            'feneks',
+            first_name='Fenek',
+            last_name='Ecs',
+            profile_picture_url='/media/profile_pictures/feneks.png',
+            creation_url='/creations/42/',
+            creator_url='/creators/feneks/',
+            preview_asset=SimpleNamespace(
+                pk=42,
+                asset_type=CreationAsset.AssetType.PREVIEW_IMAGE,
+            ),
+            preview_alt='Music player preview',
+            creator_name='Feneks',
+            category_metadata='Media & Music',
+            engagement_summary='18 likes',
+        )
+        rendered = render_to_string(
+            'creations/components/creation_card.html',
+            {'card': card},
+        )
+
+        self.assertIn('src="/assets/42/download/"', rendered)
+        self.assertIn('alt="Music player preview"', rendered)
+        self.assertIn('aria-label="Lumen Player preview unavailable"', rendered)
+        self.assertRegex(
+            rendered,
+            r'aria-label="Lumen Player preview unavailable"\s+hidden',
+        )
+        self.assertIn('href="/creations/42/"', rendered)
+        self.assertIn('src="/media/profile_pictures/feneks.png"', rendered)
+        creator_link_start = rendered.index(
+            '<a class="creation-card__creator-link" href="/creators/feneks/">'
+        )
+        creator_link_end = rendered.index('</a>', creator_link_start)
+        creator_link = rendered[creator_link_start:creator_link_end]
+        self.assertIn('src="/media/profile_pictures/feneks.png"', creator_link)
+        self.assertIn('By Feneks', creator_link)
+        self.assertIn('Lumen Player', rendered)
+        self.assertIn('By Feneks', rendered)
+        self.assertIn('Media &amp; Music', rendered)
+        self.assertIn('18 likes', rendered)
+
+    def test_creation_card_uses_first_and_last_name_initials_without_profile_picture(self):
+        card = self._card(
+            'Forest Habit',
+            'mira',
+            first_name='Mira',
+            last_name='Fen',
+        )
+        rendered = render_to_string(
+            'creations/components/creation_card.html',
+            {'card': card},
+        )
+
+        self.assertIn('creation-card__avatar--initials', rendered)
+        self.assertIn('MF', rendered)
+        self.assertIn('By Mira Fen', rendered)
+        self.assertNotIn('<a class="creation-card__creator-link"', rendered)
+
+    def test_creation_card_uses_an_accessible_neutral_placeholder_without_a_preview(self):
+        card = self._card(
+            'QuickNote',
+            'sam',
+            first_name='Sam',
+            last_name='Rivera',
+        )
+        rendered = render_to_string(
+            'creations/components/creation_card.html',
+            {'card': card},
+        )
+
+        self.assertIn('class="creation-card__placeholder"', rendered)
+        self.assertIn('aria-label="QuickNote preview unavailable"', rendered)
+        self.assertIn('creation-card__placeholder-icon', rendered)
+        self.assertNotIn('<img', rendered)
+
+    def test_base_loads_the_preview_image_fallback_script(self):
+        rendered = render_to_string(
+            'creations/base.html',
+            {
+                'user': SimpleNamespace(is_authenticated=False),
+                'messages': [],
+            },
+        )
+
+        self.assertIn('src="/static/creations/site.js"', rendered)
+
+    def test_creation_card_links_initials_avatar_and_creator_name_when_url_is_available(self):
+        card = self._card(
+            'Forest Habit',
+            'mira',
+            first_name='Mira',
+            last_name='Fen',
+            creator_url='/creators/mira/',
+        )
+        rendered = render_to_string(
+            'creations/components/creation_card.html',
+            {'card': card},
+        )
+
+        creator_link_start = rendered.index(
+            '<a class="creation-card__creator-link" href="/creators/mira/">'
+        )
+        creator_link_end = rendered.index('</a>', creator_link_start)
+        creator_link = rendered[creator_link_start:creator_link_end]
+        self.assertIn('creation-card__avatar--initials', creator_link)
+        self.assertIn('MF', creator_link)
+        self.assertIn('By Mira Fen', creator_link)
+
+    def test_creation_card_autoescapes_user_supplied_text(self):
+        card = self._card(
+            '<script>alert(1)</script>',
+            'creator',
+            creator_name='<img src=x onerror=alert(1)>',
+        )
+        rendered = render_to_string(
+            'creations/components/creation_card.html',
+            {'card': card},
+        )
+
+        self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;', rendered)
+        self.assertIn('&lt;img src=x onerror=alert(1)&gt;', rendered)
+        self.assertNotIn('<script>alert(1)</script>', rendered)
+        self.assertNotIn('<img src=x onerror=alert(1)>', rendered)
+
+    def test_category_section_renders_creation_collection_without_repeated_actions(self):
+        first_card = self._card(
+            'Lumen Player',
+            'feneks',
+            first_name='Fenek',
+            last_name='Ecs',
+            creation_url='/creations/1/',
+            preview_url='/assets/1/preview/',
+            preview_alt='Lumen Player preview',
+            creator_name='Feneks',
+            creator_avatar_url='/media/profile_pictures/feneks.png',
+            category_metadata='Media & Music',
+            engagement_summary='18 likes',
+        )
+        second_card = self._card(
+            'Forest Habit',
+            'mira',
+            first_name='Mira',
+            last_name='Fen',
+            creation_url='/creations/2/',
+            preview_url='/assets/2/preview/',
+            preview_alt='Forest Habit preview',
+            creator_name='Mira Fen',
+            category_metadata='Productivity',
+            engagement_summary='7 likes',
+        )
+        rendered = render_to_string(
+            'creations/components/category_section.html',
+            {
+                'category': SimpleNamespace(
+                    slug='applications',
+                    name='Applications',
+                    description='Discover useful Android applications.',
+                ),
+                'creation_cards': [first_card, second_card],
+            },
+        )
+
+        self.assertIn('category-section--applications', rendered)
+        self.assertIn('data-lucide="app-window"', rendered)
+        self.assertIn('Discover useful Android applications.', rendered)
+        self.assertNotIn('category-section__actions', rendered)
+        self.assertNotIn('Join the gallery', rendered)
+        self.assertNotIn('See all', rendered)
+        self.assertIn('Lumen Player', rendered)
+        self.assertIn('Forest Habit', rendered)
+        self.assertIn('src="/media/profile_pictures/feneks.png"', rendered)
+        self.assertIn('MF', rendered)
+        self.assertEqual(rendered.count('class="creation-card creation-card--item"'), 2)
+
+    def test_empty_category_section_has_a_subtle_creation_icon_and_message(self):
+        rendered = render_to_string(
+            'creations/components/category_section.html',
+            {
+                'category': SimpleNamespace(
+                    slug='applications',
+                    name='Applications',
+                    description='',
+                ),
+                'creation_cards': [],
+            },
+        )
+
+        self.assertIn('class="category-section__empty-icon"', rendered)
+        self.assertIn('No creations are available yet.', rendered)
+        self.assertNotIn('category-section__actions', rendered)
+
+    def test_category_section_uses_a_lucide_icon_for_each_category(self):
+        category_icons = (
+            ('applications', 'app-window'),
+            ('wallpapers', 'image'),
+            ('icon-packs', 'shapes'),
+            ('camera-presets', 'camera'),
+            ('fonts', 'type'),
+            ('ringtones', 'music'),
+            ('notification-sounds', 'bell'),
+        )
+
+        for slug, icon_name in category_icons:
+            with self.subTest(category=slug):
+                rendered = render_to_string(
+                    'creations/components/category_section.html',
+                    {
+                        'category': SimpleNamespace(
+                            slug=slug,
+                            name=slug.replace('-', ' ').title(),
+                            description='',
+                        ),
+                        'creation_cards': [],
+                    },
+                )
+
+                self.assertIn(f'data-lucide="{icon_name}"', rendered)
+                self.assertIn('viewBox="0 0 24 24"', rendered)
+                self.assertIn('class="category-section__lucide"', rendered)
+                self.assertIn(
+                    '<span class="category-section__icon" aria-hidden="true">',
+                    rendered,
+                )
