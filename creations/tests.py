@@ -11,7 +11,12 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.template.loader import render_to_string
-from django.test import Client, SimpleTestCase, TestCase, override_settings
+from django.test import (
+    Client,
+    TestCase,
+    TransactionTestCase,
+    override_settings,
+)
 from django.urls import get_resolver, resolve, reverse
 from PIL import Image
 
@@ -43,7 +48,7 @@ from .validators import (
 )
 
 
-class CreationTestCase(TestCase):
+class CreationTestCase(TransactionTestCase):
     def setUp(self):
         user_model = get_user_model()
         self.creator = user_model.objects.create_user(
@@ -558,7 +563,7 @@ class CreationTestCase(TestCase):
             ClamAVScanner().scan(BytesIO(b'APK bytes'))
 
 
-class CreatorSubmissionViewTests(TestCase):
+class CreatorSubmissionViewTests(TransactionTestCase):
     def setUp(self):
         self.storage_directory = tempfile.TemporaryDirectory()
         self.old_storage_location = private_asset_storage._location
