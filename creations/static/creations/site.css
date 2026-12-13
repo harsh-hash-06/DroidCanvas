@@ -312,6 +312,7 @@ textarea:disabled {
     background: var(--color-surface);
 }
 
+feature/interactions-detail
 .button-resource {
     background: var(--color-text-primary);
     color: var(--color-surface);
@@ -322,6 +323,7 @@ textarea:disabled {
     color: var(--color-surface);
 }
 
+main
 input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]),
 select,
 textarea {
@@ -351,6 +353,7 @@ form p {
     margin-bottom: var(--space-4);
 }
 
+feature/interactions-detail
 .creation-card:not(.creation-card--item),
 .engagement-card {
     min-width: 0;
@@ -497,6 +500,8 @@ form p {
     color: var(--color-text-primary);
 }
 
+
+main
 .site-messages {
     min-width: 0;
 }
@@ -825,9 +830,12 @@ form p {
         margin-inline: auto;
     }
 
+feature/interactions-detail
     .creation-layout {
         grid-template-columns: minmax(0, 1fr);
     }
+
+main
 }
 
 @media (max-width: 520px) {
@@ -846,11 +854,14 @@ form p {
         padding-top: var(--space-5);
     }
 
+feature/interactions-detail
     .creation-field {
         grid-template-columns: minmax(0, 1fr);
         gap: var(--space-1);
     }
 
+
+main
     .category-section__identity {
         align-items: flex-start;
     }
