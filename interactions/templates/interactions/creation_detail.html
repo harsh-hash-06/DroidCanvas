@@ -1,0 +1,91 @@
+{% extends "creations/base.html" %}
+
+{% block title %}{{ creation.title }} — DroidCanvas{% endblock %}
+
+{% block content %}
+    <article class="creation-page">
+        <header class="creation-heading">
+            <p class="creation-category">{{ creation.category.name }}</p>
+            <h1>{{ creation.title }}</h1>
+            <p class="creation-meta">
+                Published
+                <time datetime="{{ creation.created_at|date:'c' }}">
+                    {{ creation.created_at|date:"F j, Y" }}
+                </time>
+            </p>
+        </header>
+
+        <div class="creation-layout">
+            <section class="creation-card" aria-labelledby="creation-details-heading">
+                {% if creation.description %}
+                    <h2 id="creation-description-heading">About this creation</h2>
+                    <p class="creation-description">{{ creation.description|linebreaksbr }}</p>
+                {% endif %}
+
+                <h2 id="creation-details-heading">Details</h2>
+                {% if field_values %}
+                    <dl class="creation-fields">
+                        {% for item in field_values %}
+                            <div class="creation-field">
+                                <dt>{{ item.category_field.label }}</dt>
+                                <dd>{{ item.value }}</dd>
+                            </div>
+                        {% endfor %}
+                    </dl>
+                {% else %}
+                    <p class="empty-details">No additional details.</p>
+                {% endif %}
+            </section>
+
+            <aside class="engagement-card" aria-labelledby="engagement-heading">
+                <h2 id="engagement-heading">Engagement</h2>
+                <dl class="engagement-stats">
+                    <div class="engagement-stat">
+                        <dt>Likes</dt>
+                        <dd>{{ statistics.like_count }}</dd>
+                    </div>
+                    <div class="engagement-stat">
+                        <dt>Views</dt>
+                        <dd>{{ statistics.view_count }}</dd>
+                    </div>
+                    <div class="engagement-stat">
+                        <dt>Resource clicks</dt>
+                        <dd>{{ statistics.resource_click_count }}</dd>
+                    </div>
+                </dl>
+
+                <section class="interaction-controls" aria-label="Creation actions">
+                    {% if user.is_authenticated and user.is_active and user.profile.is_active %}
+                        {% if user_has_liked %}
+                            <form method="post" action="{% url 'interactions:unlike' creation_id=creation.pk %}">
+                                {% csrf_token %}
+                                <button class="button button-secondary" type="submit"
+                                        aria-label="Unlike {{ creation.title }}">Unlike</button>
+                            </form>
+                        {% else %}
+                            <form method="post" action="{% url 'interactions:like' creation_id=creation.pk %}">
+                                {% csrf_token %}
+                                <button class="button button-primary" type="submit"
+                                        aria-label="Like {{ creation.title }}">Like</button>
+                            </form>
+                        {% endif %}
+                    {% elif not user.is_authenticated %}
+                        <p class="sign-in-prompt">
+                            <a href="{% url 'accounts:login' %}?next={{ request.path|urlencode }}">Sign in</a>
+                            to like this creation.
+                        </p>
+                    {% endif %}
+
+                    {% if resource_url %}
+                        <form method="post" action="{% url 'interactions:resource-click' creation_id=creation.pk %}">
+                            {% csrf_token %}
+                            <button class="button button-resource" type="submit">
+                                Open external resource
+                            </button>
+                        </form>
+                    {% endif %}
+                </section>
+            </aside>
+        </div>
+    </article>
+{% endblock %}
