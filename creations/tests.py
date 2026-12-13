@@ -21,6 +21,7 @@ from django.urls import get_resolver, resolve, reverse
 from PIL import Image
 
 from accounts.models import UserProfile
+from categories.display_order import CATEGORY_DISPLAY_ORDER
 from categories.models import Category, CategoryField
 
 from .clamav import ClamAVError, ClamAVScanner
@@ -1299,6 +1300,196 @@ class CreatorSubmissionViewTests(TransactionTestCase):
         self.assertFalse(creation.moderation_records.exists())
 
 
+class PublicHomepageTests(TestCase):
+    CATEGORY_NAMES = {
+        'applications': 'Applications',
+        'wallpapers': 'Wallpapers',
+        'icon-packs': 'Icon Packs',
+        'camera-presets': 'Camera Presets',
+        'fonts': 'Fonts',
+        'ringtones': 'Ringtones',
+        'notification-sounds': 'Notification Sounds',
+    }
+
+    def setUp(self):
+        user_model = get_user_model()
+        self.creator = user_model.objects.create_user(
+            username='homepage-creator',
+            password='test-password',
+            first_name='Aster',
+            last_name='Maker',
+        )
+        self.creator.profile.display_name = 'Aster Maker'
+        self.creator.profile.save(update_fields=('display_name',))
+        self.categories = {
+            slug: Category.objects.create(
+                name=self.CATEGORY_NAMES[slug],
+                slug=slug,
+            )
+            for slug in reversed(CATEGORY_DISPLAY_ORDER)
+        }
+
+    @staticmethod
+    def _section_html(response, slug):
+        html = response.content.decode()
+        marker = f'class="category-section category-section--{slug}"'
+        start = html.index(marker)
+        next_section = html.find(
+            'class="category-section category-section--',
+            start + len(marker),
+        )
+        return html[start:next_section if next_section != -1 else None]
+
+    def test_anonymous_root_renders_public_homepage_and_category_components(self):
+        response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'creations/home.html')
+        self.assertEqual(
+            [section['category'].slug for section in response.context['category_sections']],
+            list(CATEGORY_DISPLAY_ORDER),
+        )
+        self.assertEqual(
+            response.content.count(b'class="category-section category-section--'),
+            len(CATEGORY_DISPLAY_ORDER),
+        )
+        self.assertEqual(response.content.count(b'class="button button-primary"'), 1)
+        self.assertContains(response, 'Discover ideas made for Android.')
+        self.assertContains(response, 'Join the gallery')
+        self.assertContains(response, 'href="/creations/new/"')
+        self.assertContains(response, 'href="/static/creations/site.css"')
+        self.assertContains(response, 'src="/static/creations/site.js"')
+        self.assertContains(response, 'homepage-visual-phone__screen')
+
+    def test_empty_categories_use_compact_icon_states(self):
+        response = self.client.get('/')
+
+        self.assertEqual(
+            response.content.count(b'No creations are available yet.'),
+            len(CATEGORY_DISPLAY_ORDER),
+        )
+        self.assertEqual(
+            response.content.count(b'class="category-section__empty-icon"'),
+            len(CATEGORY_DISPLAY_ORDER),
+        )
+
+    def test_homepage_footer_links_to_real_category_sections_and_account_routes(self):
+        response = self.client.get('/')
+        html = response.content.decode()
+
+        self.assertContains(response, 'DroidCanvas')
+        self.assertContains(
+            response,
+            'A welcoming gallery for Android creativity, made for creators and curious minds.',
+        )
+        self.assertContains(response, 'Explore')
+        self.assertContains(response, 'Get involved')
+        self.assertContains(response, '&copy; 404 Builders')
+        self.assertContains(response, f'href="{reverse("creations:select-category")}"')
+        self.assertContains(response, f'href="{reverse("accounts:login")}"')
+        self.assertNotContains(response, 'About')
+
+        for slug in CATEGORY_DISPLAY_ORDER:
+            category_anchor = f'#category-section-{slug}-heading'
+            self.assertIn(f'href="{category_anchor}"', html)
+            self.assertIn(f'id="category-section-{slug}-heading"', html)
+
+    def test_homepage_applies_category_order_and_excludes_inactive_categories(self):
+        inactive_category = self.categories['wallpapers']
+        inactive_category.is_active = False
+        inactive_category.save(update_fields=('is_active',))
+
+        response = self.client.get('/')
+        expected_slugs = [
+            slug for slug in CATEGORY_DISPLAY_ORDER
+            if slug != inactive_category.slug
+        ]
+        category_positions = [
+            response.content.index(
+                f'class="category-section category-section--{slug}"'.encode()
+            )
+            for slug in expected_slugs
+        ]
+
+        self.assertEqual(category_positions, sorted(category_positions))
+        self.assertNotContains(response, 'category-section--wallpapers')
+        self.assertEqual(len(response.context['category_sections']), 6)
+
+    def test_homepage_shows_only_approved_creations_in_their_active_categories(self):
+        applications = self.categories['applications']
+        wallpapers = self.categories['wallpapers']
+        inactive = Category.objects.create(
+            name='Inactive category',
+            slug='inactive-category',
+            is_active=False,
+        )
+        approved = Creation.objects.create(
+            creator=self.creator,
+            category=applications,
+            title='Approved app',
+            status=Creation.Status.APPROVED,
+        )
+        Creation.objects.create(
+            creator=self.creator,
+            category=applications,
+            title='Pending app',
+            status=Creation.Status.PENDING,
+        )
+        Creation.objects.create(
+            creator=self.creator,
+            category=wallpapers,
+            title='Rejected wallpaper',
+            status=Creation.Status.REJECTED,
+        )
+        Creation.objects.create(
+            creator=self.creator,
+            category=inactive,
+            title='Hidden category creation',
+            status=Creation.Status.APPROVED,
+        )
+        approved.likes.create(user=self.creator)
+
+        response = self.client.get('/')
+        applications_section = self._section_html(response, 'applications')
+        wallpapers_section = self._section_html(response, 'wallpapers')
+
+        self.assertIn('Approved app', applications_section)
+        self.assertNotIn('Pending app', response.content.decode())
+        self.assertNotIn('Rejected wallpaper', response.content.decode())
+        self.assertNotIn('Hidden category creation', response.content.decode())
+        self.assertNotIn('category-section--inactive-category', response.content.decode())
+        self.assertIn('No creations are available yet.', wallpapers_section)
+        self.assertIn('class="creation-card creation-card--item"', applications_section)
+        self.assertIn('aria-label="Approved app preview unavailable"', applications_section)
+        self.assertIn('creation-card__avatar--initials', applications_section)
+        self.assertIn('AM', applications_section)
+        self.assertIn('By Aster Maker', applications_section)
+        self.assertIn('1 like', applications_section)
+
+    def test_join_action_redirects_anonymous_visitors_to_login_and_returns_to_category_selection(self):
+        category_selection_url = reverse('creations:select-category')
+        response = self.client.get(category_selection_url)
+
+        self.assertRedirects(
+            response,
+            f'{reverse("accounts:login")}?next={category_selection_url}',
+            fetch_redirect_response=False,
+        )
+        login_response = self.client.post(
+            reverse('accounts:login'),
+            {
+                'username': self.creator.username,
+                'password': 'test-password',
+                'next': category_selection_url,
+            },
+        )
+        self.assertRedirects(
+            login_response,
+            category_selection_url,
+            fetch_redirect_response=False,
+        )
+
+
 class LoginAndNavigationTests(TestCase):
     def setUp(self):
         user_model = get_user_model()
@@ -1381,6 +1572,15 @@ class LoginAndNavigationTests(TestCase):
         self.assertRedirects(
             self.client.get(reverse('creations:dashboard')),
             f"{reverse('accounts:login')}?next={reverse('creations:dashboard')}",
+            fetch_redirect_response=False,
+        )
+
+    def test_anonymous_join_workflow_redirects_to_login_with_next_destination(self):
+        response = self.client.get(reverse('creations:select-category'))
+
+        self.assertRedirects(
+            response,
+            f"{reverse('accounts:login')}?next={reverse('creations:select-category')}",
             fetch_redirect_response=False,
         )
 

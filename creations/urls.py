@@ -4,18 +4,18 @@ from .views import (
     asset_download,
     creator_dashboard,
     edit_creation,
+    public_homepage,
     review_creation,
     reviewer_queue,
     select_creation_category,
     submit_creation,
-    workflow_home,
 )
 
 
 app_name = 'creations'
 
 urlpatterns = [
-    path('', workflow_home, name='home'),
+    path('', public_homepage, name='home'),
     path('creations/', creator_dashboard, name='dashboard'),
     path('creations/new/', select_creation_category, name='select-category'),
     path('creations/new/<slug:category_slug>/', submit_creation, name='create'),

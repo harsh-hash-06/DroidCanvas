@@ -4,12 +4,15 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import DatabaseError, transaction
+from django.db.models import Count, Prefetch
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils.http import content_disposition_header
 from django.views.decorators.http import require_GET
 
 from accounts.permissions import can_create_or_edit, can_moderate
+from categories.display_order import order_categories_for_display
 from categories.models import Category
 
 from .forms import (
@@ -238,13 +241,73 @@ def _require_creator(user):
         raise PermissionDenied('Only active creators can use the creator workflow.')
 
 
-@login_required
-def workflow_home(request):
-    if can_create_or_edit(request.user):
-        return redirect('creations:dashboard')
-    if can_moderate(request.user):
-        return redirect('creations:review-queue')
-    return render(request, 'creations/home.html')
+def public_homepage(request):
+    show_workflow_notice = False
+    if request.user.is_authenticated:
+        if can_create_or_edit(request.user):
+            return redirect('creations:dashboard')
+        if can_moderate(request.user):
+            return redirect('creations:review-queue')
+        show_workflow_notice = True
+
+    categories = order_categories_for_display(
+        Category.objects.filter(is_active=True),
+    )
+    creation_cards_by_category = {
+        category.pk: []
+        for category in categories
+    }
+    creations = (
+        Creation.objects.filter(
+            status=Creation.Status.APPROVED,
+            category__in=categories,
+        )
+        .select_related('category', 'creator', 'creator__profile')
+        .annotate(like_count=Count('likes'))
+        .prefetch_related(
+            Prefetch(
+                'assets',
+                queryset=CreationAsset.objects.filter(
+                    asset_type=CreationAsset.AssetType.PREVIEW_IMAGE,
+                ).order_by('uploaded_at'),
+                to_attr='homepage_preview_assets',
+            ),
+        )
+    )
+    for creation in creations:
+        preview_assets = creation.homepage_preview_assets
+        profile = creation.creator.profile
+        like_count = creation.like_count
+        creation_cards_by_category[creation.category_id].append({
+            'creation': creation,
+            'creation_url': reverse(
+                'interactions:creation-detail',
+                kwargs={'creation_id': creation.pk},
+            ),
+            'preview_asset': preview_assets[0] if preview_assets else None,
+            'preview_alt': f'{creation.title} preview',
+            'creator_first_name': creation.creator.first_name,
+            'creator_last_name': creation.creator.last_name,
+            'creator_name': profile.display_name or creation.creator.get_full_name(),
+            'engagement_summary': (
+                f'{like_count} like' if like_count == 1 else f'{like_count} likes'
+            ),
+        })
+
+    return render(
+        request,
+        'creations/home.html',
+        {
+            'category_sections': [
+                {
+                    'category': category,
+                    'creation_cards': creation_cards_by_category[category.pk],
+                }
+                for category in categories
+            ],
+            'show_workflow_notice': show_workflow_notice,
+        },
+    )
 
 
 @login_required
