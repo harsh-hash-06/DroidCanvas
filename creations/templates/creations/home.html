@@ -1,8 +1,81 @@
 {% extends "creations/base.html" %}
 
-{% block title %}DroidCanvas{% endblock %}
+{% block title %}DroidCanvas — Android creations{% endblock %}
 
 {% block content %}
-    <h1>Welcome to DroidCanvas</h1>
-    <p>Your account does not currently have access to creator or reviewer workflows.</p>
+    <section class="homepage-intro" aria-labelledby="homepage-heading">
+        <div class="homepage-intro__copy">
+            <p class="homepage-intro__eyebrow">A gallery for Android creators</p>
+            <h1 id="homepage-heading">Discover ideas made for Android.</h1>
+            <p class="homepage-intro__description">
+                Explore apps, wallpapers, icon packs, camera presets, fonts and sounds
+                shared by creators.
+            </p>
+            <a class="button button-primary" href="{% url 'creations:select-category' %}">
+                Join the gallery
+            </a>
+        </div>
+        <div class="homepage-intro__visual" aria-hidden="true">
+            <div class="homepage-visual-phone">
+                <div class="homepage-visual-phone__screen">
+                    <span class="homepage-visual-phone__status">9:41</span>
+                    <span class="homepage-visual-phone__date">MONDAY, JUNE 16</span>
+                    <div class="homepage-visual-phone__widget">
+                        <span class="homepage-visual-phone__widget-icon"></span>
+                        <span>
+                            <strong>A little space</strong>
+                            <small>Make today your own</small>
+                        </span>
+                    </div>
+                    <div class="homepage-visual-phone__apps">
+                        <span class="homepage-visual-phone__app"></span>
+                        <span class="homepage-visual-phone__app"></span>
+                        <span class="homepage-visual-phone__app"></span>
+                        <span class="homepage-visual-phone__app"></span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    {% if show_workflow_notice %}
+        <p>Your account does not currently have access to creator or reviewer workflows.</p>
+    {% endif %}
+
+    {% for section in category_sections %}
+        {% include "creations/components/category_section.html" with category=section.category creation_cards=section.creation_cards only %}
+    {% endfor %}
+{% endblock %}
+
+{% block page_footer %}
+    <footer class="homepage-footer">
+        <div class="homepage-footer__inner">
+            <section class="homepage-footer__brand" aria-labelledby="footer-brand-heading">
+                <h2 id="footer-brand-heading">DroidCanvas</h2>
+                <p>A welcoming gallery for Android creativity, made for creators and curious minds.</p>
+                <p class="homepage-footer__copyright">&copy; 404 Builders</p>
+            </section>
+
+            <nav class="homepage-footer__explore" aria-labelledby="footer-explore-heading">
+                <h2 id="footer-explore-heading">Explore</h2>
+                <ul>
+                    {% for section in category_sections %}
+                        <li>
+                            <a href="#category-section-{{ section.category.slug }}-heading">
+                                {{ section.category.name }}
+                            </a>
+                        </li>
+                    {% endfor %}
+                </ul>
+            </nav>
+
+            <nav class="homepage-footer__account" aria-labelledby="footer-account-heading">
+                <h2 id="footer-account-heading">Get involved</h2>
+                <ul>
+                    <li><a href="{% url 'creations:select-category' %}">Join the gallery</a></li>
+                    <li><a href="{% url 'accounts:login' %}">Sign in</a></li>
+                </ul>
+            </nav>
+        </div>
+    </footer>
 {% endblock %}
