@@ -13,6 +13,7 @@ from django.db import IntegrityError, transaction
 from django.template.loader import render_to_string
 from django.test import (
     Client,
+    SimpleTestCase,
     TestCase,
     TransactionTestCase,
     override_settings,
